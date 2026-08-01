@@ -46,4 +46,8 @@ target_link_libraries(rimrunner PRIVATE
 if(WIN32)
     # Console subsystem kept on purpose: logs are visible when run from a shell.
     set_target_properties(rimrunner PROPERTIES OUTPUT_NAME "rimrunner")
+    if(CMAKE_C_COMPILER_ID STREQUAL "GNU")
+        # Standalone exe: no libgcc/libstdc++/winpthread DLLs to ship.
+        target_link_options(rimrunner PRIVATE -static)
+    endif()
 endif()
