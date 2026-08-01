@@ -1,9 +1,9 @@
 /* Background jobs on a dedicated suspenders scheduler thread.
  *
  * The renderer streams terrain chunks: each build lands here as a coroutine
- * on the jobs thread (suspenders_spawn is one of the documented thread-safe
- * entry points), fills a caller-owned buffer, and flips a caller-owned atomic
- * flag. No cross-thread allocation: the submitter provides all memory.
+ * on the jobs thread via suspenders_go from the game thread (foreign-thread
+ * safe since suspenders v1.1.1), fills a caller-owned buffer, and flips a
+ * caller-owned atomic flag. Job args must stay valid until the job runs.
  *
  * Ordering contract: rr_jobs_shutdown() must be the LAST teardown call in the
  * app — suspenders_shutdown() also shuts memento down behind our back, so any

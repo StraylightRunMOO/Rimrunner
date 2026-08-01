@@ -16,30 +16,21 @@ typedef HANDLE rr_thread_t;
 typedef pthread_t rr_thread_t;
 #endif
 
-/* NOTE ON DESIGN: suspenders' README calls suspenders_spawn a thread-safe
- * entry point, but in v1.1.0 `suspenders_initialized` is thread-LOCAL, so a
- * spawn from any thread that didn't run suspenders_init() fails with
- * SUSPENDERS_NOTINIT. So no scheduler call ever crosses a thread here:
- * submissions go through our own SPSC ring, and the keeper coroutine (on the
- * scheduler thread) drains it and spawns locally. */
-
-#define RR_JOBQ_CAP 64u   /* power of two */
-
-typedef struct {
-    rr_job_fn fn;
-    void     *arg;
-} rr_job_box_t;
+/* suspenders v1.1.1+: suspenders_spawn / suspenders_go are safe from foreign
+ * threads (process-global s_runtime_up). Submissions allocate a small box on
+ * the submitter's memento heap and spawn directly onto the scheduler injector;
+ * no SPSC ring needed. A tiny keeper coroutine keeps suspenders_run alive
+ * until rr_jobs_shutdown signals stop.
+ *
+ * Ordering: rr_jobs_shutdown must be last — suspenders_shutdown also runs
+ * memento_shutdown(). */
 
 static struct {
     bool          up;
     rr_thread_t   thread;
-    atomic_int    pending;   /* submitted but not yet finished             */
+    atomic_int    pending;   /* submitted but not yet finished */
     atomic_bool   stop;
     atomic_bool   ready;
-    /* SPSC ring: game thread produces, keeper consumes */
-    rr_job_box_t  ring[RR_JOBQ_CAP];
-    atomic_uint   head;      /* producer writes ring[head % CAP], then ++  */
-    atomic_uint   tail;      /* consumer reads  ring[tail % CAP], then ++  */
 } s_jobs;
 
 typedef struct {
@@ -51,41 +42,25 @@ static void rr_job_trampoline(void *arg) {
     rr_job_run_t *run = arg;
     rr_job_fn fn = run->fn;
     void *fnarg = run->arg;
-    memento_thread_heap_t *heap = memento_thread_heap_get();
-    memento_thread_heap_free(heap, run, sizeof(*run));
+    /* Box was allocated on the submitter's memento heap; free from the
+     * scheduler thread routes through memento's foreign-free path. */
+    memento_thread_heap_free(memento_thread_heap_get(), run, sizeof(*run));
     fn(fnarg);
     atomic_fetch_sub(&s_jobs.pending, 1);
 }
 
-/* Runs on the scheduler thread: drain the ring, spawn a coroutine per job,
- * nap, repeat — until told to stop and the ring is empty. */
+/* Park on the scheduler thread until stop; drains any residual pending by
+ * waiting for active job coroutines to finish via suspenders_run. */
 static void rr_keeper(void *arg) {
     (void)arg;
     atomic_store(&s_jobs.ready, true);
-    memento_thread_heap_t *heap = memento_thread_heap_get();
-    for (;;) {
-        unsigned tail = atomic_load_explicit(&s_jobs.tail, memory_order_relaxed);
-        unsigned head = atomic_load_explicit(&s_jobs.head, memory_order_acquire);
-        while (tail != head) {
-            rr_job_box_t box = s_jobs.ring[tail % RR_JOBQ_CAP];
-            atomic_store_explicit(&s_jobs.tail, ++tail, memory_order_release);
-            rr_job_run_t *run = memento_thread_heap_alloc(heap, sizeof(*run));
-            if (run) {
-                run->fn = box.fn;
-                run->arg = box.arg;
-                if (!suspenders_go(rr_job_trampoline, run)) {
-                    memento_thread_heap_free(heap, run, sizeof(*run));
-                    box.fn(box.arg);                 /* degrade: run inline */
-                    atomic_fetch_sub(&s_jobs.pending, 1);
-                }
-            } else {
-                box.fn(box.arg);
-                atomic_fetch_sub(&s_jobs.pending, 1);
-            }
-            head = atomic_load_explicit(&s_jobs.head, memory_order_acquire);
-        }
-        if (atomic_load(&s_jobs.stop) && tail == head) break;
+    while (!atomic_load(&s_jobs.stop)) {
         suspenders_sleep_ns(2 * 1000 * 1000); /* 2 ms */
+    }
+    /* After stop: wait for in-flight jobs so run() doesn't exit with
+     * pending work mid-trampoline. */
+    while (atomic_load(&s_jobs.pending) > 0) {
+        suspenders_sleep_ns(1 * 1000 * 1000);
     }
 }
 
@@ -120,8 +95,6 @@ bool rr_jobs_init(void) {
     atomic_store(&s_jobs.pending, 0);
     atomic_store(&s_jobs.stop, false);
     atomic_store(&s_jobs.ready, false);
-    atomic_store(&s_jobs.head, 0u);
-    atomic_store(&s_jobs.tail, 0u);
 
 #if defined(_WIN32)
     s_jobs.thread = CreateThread(NULL, 0, rr_jobs_thread_main, NULL, 0, NULL);
@@ -152,13 +125,18 @@ void rr_jobs_shutdown(void) {
 bool rr_jobs_submit(rr_job_fn fn, void *arg) {
     if (!s_jobs.up || !fn) return false;
 
-    unsigned head = atomic_load_explicit(&s_jobs.head, memory_order_relaxed);
-    unsigned tail = atomic_load_explicit(&s_jobs.tail, memory_order_acquire);
-    if (head - tail >= RR_JOBQ_CAP) return false;   /* ring full */
+    memento_thread_heap_t *heap = memento_thread_heap_get();
+    rr_job_run_t *run = (rr_job_run_t *)memento_thread_heap_alloc(heap, sizeof(*run));
+    if (!run) return false;
+    run->fn = fn;
+    run->arg = arg;
 
-    s_jobs.ring[head % RR_JOBQ_CAP] = (rr_job_box_t){ .fn = fn, .arg = arg };
     atomic_fetch_add(&s_jobs.pending, 1);
-    atomic_store_explicit(&s_jobs.head, head + 1, memory_order_release);
+    if (!suspenders_go(rr_job_trampoline, run)) {
+        atomic_fetch_sub(&s_jobs.pending, 1);
+        memento_thread_heap_free(heap, run, sizeof(*run));
+        return false;
+    }
     return true;
 }
 

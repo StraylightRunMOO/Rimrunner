@@ -1,7 +1,7 @@
 # All third-party code arrives via FetchContent, pinned to exact releases.
 #
 #   memento     v2.2.1  - allocator (single header)
-#   suspenders  v1.1.0  - coroutines/channels (single header, needs memento)
+#   suspenders  v1.1.1  - coroutines/channels (single header, needs memento)
 #   lagrange    v1.5.0  - physics (header-only + libspatial submodule -> git fetch)
 #   sokol       pinned  - app/gfx/glue/log/time + util/sokol_imgui.h
 #   cimgui      1.92.9  - C bindings for Dear ImGui (imgui submodule -> git fetch)
@@ -32,9 +32,8 @@ FetchContent_Declare(memento
     SOURCE_SUBDIR include)
 
 FetchContent_Declare(suspenders
-    URL https://github.com/StraylightRunMOO/suspenders.h/archive/refs/tags/v1.1.0.zip
+    URL https://github.com/StraylightRunMOO/suspenders.h/archive/refs/tags/v1.1.1.zip
     DOWNLOAD_EXTRACT_TIMESTAMP TRUE
-    PATCH_COMMAND ${CMAKE_COMMAND} -P ${CMAKE_CURRENT_LIST_DIR}/patches/patch_suspenders.cmake
     SOURCE_SUBDIR include)
 
 # lagrange needs its libspatial submodule (spatial_index.h includes it), and
@@ -75,6 +74,18 @@ if(WIN32)
 else()
     find_package(Threads REQUIRED)
     target_link_libraries(dep_suspenders INTERFACE Threads::Threads)
+    # Implementation TU needs liburing on Linux when the kernel gate allows
+    # io_uring; link it when present, else force the portable poll backend.
+    find_package(PkgConfig QUIET)
+    if(PKG_CONFIG_FOUND)
+        pkg_check_modules(LIBURING QUIET liburing>=2.0)
+    endif()
+    if(LIBURING_FOUND)
+        target_include_directories(dep_suspenders SYSTEM INTERFACE ${LIBURING_INCLUDE_DIRS})
+        target_link_libraries(dep_suspenders INTERFACE ${LIBURING_LIBRARIES})
+    else()
+        target_compile_definitions(dep_suspenders INTERFACE SUSPENDERS_FORCE_POLL=1)
+    endif()
 endif()
 
 # --- deps::lagrange -----------------------------------------------------------

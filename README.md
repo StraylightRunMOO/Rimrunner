@@ -42,7 +42,7 @@ submodules, no vendored copies, no system packages:
 |---|---|---|
 | [lagrange](https://github.com/kevinfling/lagrange) | v1.5.0 | physics world, entities, vec/quat/mat math |
 | [memento](https://github.com/StraylightRunMOO/memento) | v2.2.1 | allocator (thread heaps, arenas — also powers suspenders) |
-| [suspenders.h](https://github.com/StraylightRunMOO/suspenders.h) | v1.1.0 | coroutines; background terrain-chunk builds |
+| [suspenders.h](https://github.com/StraylightRunMOO/suspenders.h) | v1.1.1 | coroutines; background terrain-chunk builds |
 | [sokol](https://github.com/floooh/sokol) | pinned commit | app/gfx/glue/time + sokol_imgui (GL 3.3 core backend) |
 | [cimgui](https://github.com/cimgui/cimgui) | 1.92.9 | C bindings for Dear ImGui (HUD, menus, tuning) |
 | [greatest](https://github.com/silentbicycle/greatest) | v1.5.0 | test framework |
@@ -95,19 +95,13 @@ Design rules that keep it testable:
 
 ## Upstream findings (pinned workarounds in-tree)
 
-1. **suspenders.h v1.1.0 heap corruption on MinGW** — `suspenders_init()`
-   allocates `s_workers` with `_aligned_malloc` whenever `_WIN32`, but the
-   three matching frees are gated on `_MSC_VER`, so MinGW builds call plain
-   `free()` on aligned memory → `0xc0000374` in `suspenders_shutdown()`.
-   Patched at fetch time by `cmake/patches/patch_suspenders.cmake` (flips the
-   gates to `_WIN32`). Worth an upstream PR.
-2. **suspenders.h spawn is not actually foreign-thread-safe** — the README
-   lists `suspenders_spawn` as a thread-safe entry point, but
-   `suspenders_initialized` is `_Thread_local`, so spawning from a thread
-   that didn't run `suspenders_init()` fails with `SUSPENDERS_NOTINIT`.
-   `rr_jobs` therefore hands work over via its own SPSC ring; the keeper
-   coroutine drains it on the scheduler thread. (Also note:
-   `suspenders_shutdown()` calls `memento_shutdown()` — tear jobs down last.)
+1. ~~**suspenders.h v1.1.0 heap corruption on MinGW**~~ — **fixed in v1.1.1**
+   (`_aligned_free` gated on `_WIN32` / `SUSPENDERS_PLATFORM_WINDOWS`). The
+   fetch-time `cmake/patches/patch_suspenders.cmake` is no longer applied.
+2. ~~**suspenders.h spawn not foreign-thread-safe**~~ — **fixed in v1.1.1**
+   (process-global `s_runtime_up`). `rr_jobs_submit` now calls
+   `suspenders_go` directly from the game thread. Still note:
+   `suspenders_shutdown()` calls `memento_shutdown()` — tear jobs down last.
 3. **lagrange v1.5.0 `lg_mat4_rotation` returns the transpose** of the
    standard rotation matrix (for a +Z rotation its column 0 is
    `(cos, -sin, 0)`), and `camera.h` contains placeholder pseudo-code that
