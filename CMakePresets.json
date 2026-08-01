@@ -1,0 +1,77 @@
+{
+  "version": 6,
+  "configurePresets": [
+    {
+      "name": "base",
+      "hidden": true,
+      "generator": "Ninja",
+      "binaryDir": "${sourceDir}/build/${presetName}"
+    },
+    {
+      "name": "win-mingw-debug",
+      "displayName": "Windows MinGW Debug",
+      "inherits": "base",
+      "toolchainFile": "${sourceDir}/cmake/toolchains/windows-mingw.cmake",
+      "cacheVariables": { "CMAKE_BUILD_TYPE": "Debug" },
+      "condition": { "type": "equals", "lhs": "${hostSystemName}", "rhs": "Windows" }
+    },
+    {
+      "name": "win-mingw-release",
+      "displayName": "Windows MinGW Release",
+      "inherits": "base",
+      "toolchainFile": "${sourceDir}/cmake/toolchains/windows-mingw.cmake",
+      "cacheVariables": { "CMAKE_BUILD_TYPE": "Release" },
+      "condition": { "type": "equals", "lhs": "${hostSystemName}", "rhs": "Windows" }
+    },
+    {
+      "name": "linux-gcc-release",
+      "displayName": "Linux GCC Release",
+      "inherits": "base",
+      "toolchainFile": "${sourceDir}/cmake/toolchains/linux-gcc.cmake",
+      "cacheVariables": { "CMAKE_BUILD_TYPE": "Release" },
+      "condition": { "type": "equals", "lhs": "${hostSystemName}", "rhs": "Linux" }
+    },
+    {
+      "name": "linux-clang-asan",
+      "displayName": "Linux Clang ASan+UBSan Debug",
+      "inherits": "base",
+      "toolchainFile": "${sourceDir}/cmake/toolchains/linux-clang.cmake",
+      "cacheVariables": {
+        "CMAKE_BUILD_TYPE": "Debug",
+        "RR_SANITIZE": "address,undefined"
+      },
+      "condition": { "type": "equals", "lhs": "${hostSystemName}", "rhs": "Linux" }
+    },
+    {
+      "name": "linux-mingw-cross",
+      "displayName": "Cross-compile Windows binary from Linux",
+      "inherits": "base",
+      "toolchainFile": "${sourceDir}/cmake/toolchains/windows-mingw-cross.cmake",
+      "cacheVariables": { "CMAKE_BUILD_TYPE": "Release", "RR_BUILD_TESTS": "OFF" },
+      "condition": { "type": "equals", "lhs": "${hostSystemName}", "rhs": "Linux" }
+    }
+  ],
+  "buildPresets": [
+    { "name": "win-mingw-debug",   "configurePreset": "win-mingw-debug" },
+    { "name": "win-mingw-release", "configurePreset": "win-mingw-release" },
+    { "name": "linux-gcc-release", "configurePreset": "linux-gcc-release" },
+    { "name": "linux-clang-asan",  "configurePreset": "linux-clang-asan" }
+  ],
+  "testPresets": [
+    {
+      "name": "win-mingw-debug",
+      "configurePreset": "win-mingw-debug",
+      "output": { "outputOnFailure": true }
+    },
+    {
+      "name": "win-mingw-release",
+      "configurePreset": "win-mingw-release",
+      "output": { "outputOnFailure": true }
+    },
+    {
+      "name": "linux-clang-asan",
+      "configurePreset": "linux-clang-asan",
+      "output": { "outputOnFailure": true }
+    }
+  ]
+}
